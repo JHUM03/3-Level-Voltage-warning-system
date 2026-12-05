@@ -102,6 +102,18 @@ int main(void)
     /* USER CODE BEGIN 3 */
     //HAL_GPIO_TogglePin(LD2_GPIO_Port, LD2_Pin);
     //HAL_Delay(500);
+
+    
+    static uint32_t last_tx = 0;
+
+if (HAL_GetTick() - last_tx >= 1000U)
+{
+    last_tx = HAL_GetTick();
+
+    uint8_t msg[] = "UART TEST OK\r\n";
+
+    HAL_UART_Transmit(&huart2, msg, sizeof(msg) - 1U, 20);
+}
   }
   /* USER CODE END 3 */
 }
