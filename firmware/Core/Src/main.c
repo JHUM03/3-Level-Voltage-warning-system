@@ -27,10 +27,27 @@
 /* Private typedef -----------------------------------------------------------*/
 /* USER CODE BEGIN PTD */
 
+typedef enum
+{
+    NORMAL = 0,
+    WARNING,
+    DANGER
+} VoltageState;
+
 /* USER CODE END PTD */
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
+
+#define WARNING_THRESHOLD  1365U
+#define DANGER_THRESHOLD   2730U
+
+#define PWM_NORMAL         720U
+#define PWM_WARNING        1800U
+#define PWM_DANGER         2880U
+
+#define LED_WARNING_MS     500U
+#define LED_DANGER_MS      125U
 
 /* USER CODE END PD */
 
@@ -132,47 +149,97 @@ if (HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_1) != HAL_OK)
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
-
     
-static uint32_t last_pwm = 0;
-static uint8_t pwm_step = 0;
-
-if (HAL_GetTick() - last_pwm >= 3000U)
-{
-    last_pwm = HAL_GetTick();
-    pwm_step = (pwm_step + 1U) % 3U;
-
-    if (pwm_step == 0)
-    {
-        __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_1, 720);
-    }
-    else if (pwm_step == 1)
-    {
-        __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_1, 1800);
-    }
-    else
-    {
-        __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_1, 2880);
-    }
-}
-
+    static VoltageState prev_state = NORMAL;
+    static uint32_t last_led = 0;
     static uint32_t last_tx = 0;
     static uint32_t last_count = 0;
 
-    if (HAL_GetTick() - last_tx >= 1000U)
+    uint32_t now = HAL_GetTick();
+    uint32_t raw = adc_raw;
+    uint32_t mv = raw * 3300U / 4095U;
+
+    VoltageState state;
+    uint32_t duty;
+    uint32_t led_interval;
+
+    const char *state_name;
+    const char *led_name;
+
+    /* Voltage level detection */
+    if (raw < WARNING_THRESHOLD)
     {
-        last_tx = HAL_GetTick();
+        state = NORMAL;
+        duty = 20;
+        led_interval = 0;
+        state_name = "NORMAL";
+        led_name = "OFF";
 
-        uint32_t raw = adc_raw;
+        __HAL_TIM_SET_COMPARE(
+            &htim1, TIM_CHANNEL_1, PWM_NORMAL);
+    }
+    else if (raw < DANGER_THRESHOLD)
+    {
+        state = WARNING;
+        duty = 50;
+        led_interval = LED_WARNING_MS;
+        state_name = "WARNING";
+        led_name = "1Hz";
+
+        __HAL_TIM_SET_COMPARE(
+            &htim1, TIM_CHANNEL_1, PWM_WARNING);
+    }
+    else
+    {
+        state = DANGER;
+        duty = 80;
+        led_interval = LED_DANGER_MS;
+        state_name = "DANGER";
+        led_name = "4Hz";
+
+        __HAL_TIM_SET_COMPARE(
+            &htim1, TIM_CHANNEL_1, PWM_DANGER);
+    }
+
+    /* State transition */
+    if (state != prev_state)
+    {
+        prev_state = state;
+        last_led = now;
+
+        HAL_GPIO_WritePin(LD2_GPIO_Port, LD2_Pin,
+            state == NORMAL ? GPIO_PIN_RESET : GPIO_PIN_SET);
+    }
+
+    /* LED warning */
+    if (state == NORMAL)
+    {
+        HAL_GPIO_WritePin(
+            LD2_GPIO_Port, LD2_Pin, GPIO_PIN_RESET);
+    }
+    else if (now - last_led >= led_interval)
+    {
+        last_led += led_interval;
+
+        HAL_GPIO_TogglePin(LD2_GPIO_Port, LD2_Pin);
+    }
+
+    /* UART status output */
+    if (now - last_tx >= 1000U)
+    {
+        last_tx = now;
+
         uint32_t count = adc_count;
-        uint32_t mv = raw * 3300U / 4095U;
-
-        char msg[80];
+        char msg[112];
 
         int len = snprintf(msg, sizeof(msg),
-            "ADC=%lu, Voltage=%lu mV, Samples=%lu\r\n",
+            "ADC=%lu, Voltage=%lu mV, STATE=%s, "
+            "PWM=%lu%%, LED=%s, Samples=%lu\r\n",
             (unsigned long)raw,
             (unsigned long)mv,
+            state_name,
+            (unsigned long)duty,
+            led_name,
             (unsigned long)(count - last_count));
 
         last_count = count;
@@ -184,6 +251,7 @@ if (HAL_GetTick() - last_pwm >= 3000U)
         }
     }
   }
+  
   /* USER CODE END 3 */
 }
 
