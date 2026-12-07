@@ -59,6 +59,8 @@ typedef enum
 /* Private variables ---------------------------------------------------------*/
 ADC_HandleTypeDef hadc1;
 
+IWDG_HandleTypeDef hiwdg;
+
 TIM_HandleTypeDef htim1;
 TIM_HandleTypeDef htim3;
 
@@ -76,6 +78,7 @@ static void MX_USART2_UART_Init(void);
 static void MX_ADC1_Init(void);
 static void MX_TIM3_Init(void);
 static void MX_TIM1_Init(void);
+static void MX_IWDG_Init(void);
 /* USER CODE BEGIN PFP */
 
 /* USER CODE END PFP */
@@ -118,6 +121,7 @@ int main(void)
   MX_ADC1_Init();
   MX_TIM3_Init();
   MX_TIM1_Init();
+  MX_IWDG_Init();
   /* USER CODE BEGIN 2 */
 
 if (HAL_ADCEx_Calibration_Start(&hadc1) != HAL_OK)
@@ -139,6 +143,19 @@ if (HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_1) != HAL_OK)
 {
     Error_Handler();
 }
+
+if (__HAL_RCC_GET_FLAG(RCC_FLAG_IWDGRST))
+{
+    uint8_t msg[] = "[BOOT] IWDG RESET\r\n";
+    HAL_UART_Transmit(&huart2, msg, sizeof(msg) - 1U, 100);
+}
+else
+{
+    uint8_t msg[] = "[BOOT] SYSTEM START\r\n";
+    HAL_UART_Transmit(&huart2, msg, sizeof(msg) - 1U, 100);
+}
+
+__HAL_RCC_CLEAR_RESET_FLAGS();
 
   /* USER CODE END 2 */
 
@@ -250,6 +267,46 @@ if (HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_1) != HAL_OK)
                 (uint8_t *)msg, (uint16_t)len, 20);
         }
     }
+
+/* Watchdog refresh */
+static uint32_t last_refresh = 0;
+static uint32_t last_adc_count = 0;
+
+uint32_t wd_count = adc_count;
+
+if (HAL_GetTick() - last_refresh >= 100U)
+{
+    if (wd_count != last_adc_count)
+    {
+        last_refresh = HAL_GetTick();
+        last_adc_count = wd_count;
+
+        HAL_IWDG_Refresh(&hiwdg);
+    }
+}
+
+/* Watchdog fault injection test */
+static uint8_t button_armed = 0;
+
+if (HAL_GPIO_ReadPin(B1_GPIO_Port, B1_Pin) == GPIO_PIN_SET)
+{
+    button_armed = 1;
+}
+else if (button_armed)
+{
+    uint8_t msg[] = "[TEST] SYSTEM HANG\r\n";
+
+    HAL_UART_Transmit(&huart2, msg, sizeof(msg) - 1U, 100);
+
+    HAL_IWDG_Refresh(&hiwdg);
+    __disable_irq();
+
+    while (1)
+    {
+        /* Wait for watchdog reset */
+    }
+}
+
   }
   
   /* USER CODE END 3 */
@@ -268,10 +325,11 @@ void SystemClock_Config(void)
   /** Initializes the RCC Oscillators according to the specified parameters
   * in the RCC_OscInitTypeDef structure.
   */
-  RCC_OscInitStruct.OscillatorType = RCC_OSCILLATORTYPE_HSE;
+  RCC_OscInitStruct.OscillatorType = RCC_OSCILLATORTYPE_LSI|RCC_OSCILLATORTYPE_HSE;
   RCC_OscInitStruct.HSEState = RCC_HSE_BYPASS;
   RCC_OscInitStruct.HSEPredivValue = RCC_HSE_PREDIV_DIV1;
   RCC_OscInitStruct.HSIState = RCC_HSI_ON;
+  RCC_OscInitStruct.LSIState = RCC_LSI_ON;
   RCC_OscInitStruct.PLL.PLLState = RCC_PLL_ON;
   RCC_OscInitStruct.PLL.PLLSource = RCC_PLLSOURCE_HSE;
   RCC_OscInitStruct.PLL.PLLMUL = RCC_PLL_MUL9;
@@ -345,6 +403,34 @@ static void MX_ADC1_Init(void)
   /* USER CODE BEGIN ADC1_Init 2 */
 
   /* USER CODE END ADC1_Init 2 */
+
+}
+
+/**
+  * @brief IWDG Initialization Function
+  * @param None
+  * @retval None
+  */
+static void MX_IWDG_Init(void)
+{
+
+  /* USER CODE BEGIN IWDG_Init 0 */
+
+  /* USER CODE END IWDG_Init 0 */
+
+  /* USER CODE BEGIN IWDG_Init 1 */
+
+  /* USER CODE END IWDG_Init 1 */
+  hiwdg.Instance = IWDG;
+  hiwdg.Init.Prescaler = IWDG_PRESCALER_64;
+  hiwdg.Init.Reload = 624;
+  if (HAL_IWDG_Init(&hiwdg) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  /* USER CODE BEGIN IWDG_Init 2 */
+
+  /* USER CODE END IWDG_Init 2 */
 
 }
 
